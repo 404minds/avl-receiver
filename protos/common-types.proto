@@ -63,6 +63,9 @@ message DeviceStatus {
   int32 remaining_distance = 32;
   int32 battery_state_of_health = 33;
   int32 battery_temp = 34;
+  // battery_level (7) is the vehicle battery % (lead-acid chart) for Teltonika IO 66, Queclink GV200 and Aquila;
+  // the tracker's own backup battery % for those devices is here (Teltonika IO 67, Aquila internal cell).
+  int32 device_battery_level = 42;
 
 
   oneof raw_data {

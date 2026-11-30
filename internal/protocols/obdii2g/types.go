@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/404minds/avl-receiver/internal/leadacid"
 	"github.com/404minds/avl-receiver/internal/types"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -152,7 +153,8 @@ func (p *Packet) ToProtobuf() (*types.DeviceStatus, error) {
 			Satellites: p.Position.Satellites,
 		},
 		VehicleStatus:        p.parseVehicleStatus(p.MessageCode),
-		BatteryLevel:         p.calculateBatteryLevel(),
+		BatteryLevel:         leadacid.Percent(int(p.Vehicle.ExternalBattery)), // field 17: 12 V vehicle battery, mV
+		DeviceBatteryLevel:   p.calculateBatteryLevel(),
 		Odometer:             p.Vehicle.AccumulatedDist,
 		GsmNetwork:           convertGSMSignalToLevel(p.Vehicle.GSMSignal),
 		FuelPct:              p.getFuelData(),
@@ -212,12 +214,12 @@ func (p *Packet) parseVehicleStatus(messageCode string) *types.VehicleStatus {
 // }
 
 func (p *Packet) calculateBatteryLevel() int32 {
-	if p.Vehicle.ExternalBattery == 0 {
+	if p.Vehicle.InternalBattery == 0 {
 		return 0
 	}
 
-	// Li-ion battery calculation (3.0V - 4.2V range)
-	voltage := float32(p.Vehicle.ExternalBattery) / 1000
+	// Li-ion battery calculation (3.0V - 4.2V range): field 18, the unit's own cell
+	voltage := float32(p.Vehicle.InternalBattery) / 1000
 	percentage := (voltage - 3.0) / (4.2 - 3.0) * 100
 	return int32(clamp(percentage, 0, 100))
 }
@@ -293,8 +295,12 @@ func ParsePacket(raw string) (*Packet, error) {
 	pkt.Vehicle.AccumulatedDist, _ = parseInt32(fields[9]) // was [10]
 	pkt.Vehicle.AnalogInput, _ = parseInt32(fields[15])
 	pkt.Vehicle.EventFlag, _ = parseUint32(fields[16])
-	pkt.Vehicle.ExternalBattery, _ = parseInt32(fields[17])
-	pkt.Vehicle.InternalBattery, _ = parseInt32(fields[18])
+	if mv, err := parseInt32(fields[17]); err == nil { // on overflow ParseInt returns MaxInt32: a full battery
+		pkt.Vehicle.ExternalBattery = mv
+	}
+	if mv, err := parseInt32(fields[18]); err == nil {
+		pkt.Vehicle.InternalBattery = mv
+	}
 	pkt.Vehicle.TripTime, _ = parseInt32(fields[19])
 	logger.Sugar().Infoln("fields[20]", fields[20])
 	// ── OBD Parameters ────────────────────────────────────

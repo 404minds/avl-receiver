@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/404minds/avl-receiver/internal/leadacid"
 	"github.com/404minds/avl-receiver/internal/types"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -344,7 +345,7 @@ func (p *Protocol) parseReport(fields []string, raw []byte) []*types.DeviceStatu
 
 	battery, odometer := p.battery, int32(0)
 	var temperature, extVoltage float32
-	var driverID string
+	var driverID, vcc string
 	if known && l.mileage {
 		switch {
 		case gv200:
@@ -374,12 +375,15 @@ func (p *Protocol) parseReport(fields []string, raw []byte) []*types.DeviceStatu
 	if gv200 && !scanned {
 		switch report {
 		case "GTFRI", "GTAIS":
-			extVoltage = atof(fields[4]) / 1000 // <Analog Input VCC>: external power, mV
+			vcc = fields[4] // <Analog Input VCC>: external power, mV
+			extVoltage = atof(vcc) / 1000
 		case "GTERI":
-			extVoltage = atof(fields[5]) / 1000
+			vcc = fields[5]
+			extVoltage = atof(vcc) / 1000
 			temperature = eriTemperature(header, fields, next)
 		case "GTTMP":
-			extVoltage = atof(fields[5]) / 1000
+			vcc = fields[5]
+			extVoltage = atof(vcc) / 1000
 			temperature = atof(fields[len(fields)-3]) // <Temperature Sensor device DATA>, -55…125 °C
 		case "GTIDA": // <ID> at #5, <ID Report Type> at #6: 1 authorised, 0 unauthorised / IDA disabled
 			driverID = fields[5]
@@ -404,6 +408,12 @@ func (p *Protocol) parseReport(fields []string, raw []byte) []*types.DeviceStatu
 		case "GTTEM":
 			temperature = atof(fields[5]) // <Temperature> °C at #5 (GL300 PDF §3.3.4)
 		}
+	}
+	// GV200 only: battery is the vehicle battery from VCC. "0" is a cut main supply (0 %); an empty,
+	// negative or non-finite VCC keeps this connection's last reading.
+	if mv, err := strconv.ParseFloat(vcc, 64); err == nil && mv >= 0 && mv <= 65535 {
+		battery = leadacid.Percent(int(math.Round(mv)))
+		p.battery = battery
 	}
 
 	out := make([]*types.DeviceStatus, 0, len(pts))
