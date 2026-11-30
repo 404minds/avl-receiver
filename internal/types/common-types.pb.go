@@ -186,6 +186,9 @@ type DeviceStatus struct {
 	RemainingDistance    int32                  `protobuf:"varint,32,opt,name=remaining_distance,json=remainingDistance,proto3" json:"remaining_distance,omitempty"`
 	BatteryStateOfHealth int32                  `protobuf:"varint,33,opt,name=battery_state_of_health,json=batteryStateOfHealth,proto3" json:"battery_state_of_health,omitempty"`
 	BatteryTemp          int32                  `protobuf:"varint,34,opt,name=battery_temp,json=batteryTemp,proto3" json:"battery_temp,omitempty"`
+	// battery_level (7) is the vehicle battery % (lead-acid chart) for Teltonika IO 66, Queclink GV200 and Aquila;
+	// the tracker's own backup battery % for those devices is here (Teltonika IO 67, Aquila internal cell).
+	DeviceBatteryLevel int32 `protobuf:"varint,42,opt,name=device_battery_level,json=deviceBatteryLevel,proto3" json:"device_battery_level,omitempty"`
 	// Types that are valid to be assigned to RawData:
 	//
 	//	*DeviceStatus_WanwayPacket
@@ -464,6 +467,13 @@ func (x *DeviceStatus) GetBatteryStateOfHealth() int32 {
 func (x *DeviceStatus) GetBatteryTemp() int32 {
 	if x != nil {
 		return x.BatteryTemp
+	}
+	return 0
+}
+
+func (x *DeviceStatus) GetDeviceBatteryLevel() int32 {
+	if x != nil {
+		return x.DeviceBatteryLevel
 	}
 	return 0
 }
@@ -1558,7 +1568,7 @@ var File_common_types_proto protoreflect.FileDescriptor
 
 const file_common_types_proto_rawDesc = "" +
 	"\n" +
-	"\x12common-types.proto\x12\x05types\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa4\x0e\n" +
+	"\x12common-types.proto\x12\x05types\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd6\x0e\n" +
 	"\fDeviceStatus\x12\x12\n" +
 	"\x04imei\x18\x01 \x01(\tR\x04imei\x122\n" +
 	"\vdevice_type\x18\x02 \x01(\x0e2\x11.types.DeviceTypeR\n" +
@@ -1598,7 +1608,8 @@ const file_common_types_proto_rawDesc = "" +
 	"\x14battery_charge_level\x18\x1f \x01(\x05R\x12batteryChargeLevel\x12-\n" +
 	"\x12remaining_distance\x18  \x01(\x05R\x11remainingDistance\x125\n" +
 	"\x17battery_state_of_health\x18! \x01(\x05R\x14batteryStateOfHealth\x12!\n" +
-	"\fbattery_temp\x18\" \x01(\x05R\vbatteryTemp\x12:\n" +
+	"\fbattery_temp\x18\" \x01(\x05R\vbatteryTemp\x120\n" +
+	"\x14device_battery_level\x18* \x01(\x05R\x12deviceBatteryLevel\x12:\n" +
 	"\rwanway_packet\x18# \x01(\v2\x13.types.WanwayPacketH\x00R\fwanwayPacket\x12C\n" +
 	"\x10teltonika_packet\x18$ \x01(\v2\x16.types.TeltonikaPacketH\x00R\x0fteltonikaPacket\x12:\n" +
 	"\rconcox_packet\x18% \x01(\v2\x13.types.ConcoxPacketH\x00R\fconcoxPacket\x127\n" +

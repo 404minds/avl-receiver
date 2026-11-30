@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/404minds/avl-receiver/internal/leadacid"
 	"github.com/404minds/avl-receiver/internal/types"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -91,8 +92,8 @@ const (
 	TIO_Vehicle_Speed_OBD               = 37
 	TIO_FuelLevelPCT_OBD                = 48
 	TIO_AmbientTemperature              = 53
-	TIO_ExternalVoltage                 = 66
-	TIO_BatteryVoltage                  = 67
+	TIO_ExternalVoltage                 = 66 // car battery
+	TIO_BatteryVoltage                  = 67 // internal device battery
 	TIO_BatteryCurrent                  = 68
 	TIO_GPSPower                        = 69
 	TIO_PCBTemperature                  = 70
@@ -241,11 +242,13 @@ func (r *Record) ToProtobufDeviceStatus() *types.DeviceStatus {
 
 	info.FuelGps = int32(r.Record.IOElement.Properties4B[TIO_FuelUsedGPS] / 1000)
 
-	//battery level
+	// battery level: vehicle battery from IO 66; no fallback to IO 67 when 66 is missing
+	info.BatteryLevel = leadacid.Percent(int(r.Record.IOElement.Properties2B[TIO_ExternalVoltage]))
+	// tracker's own battery from IO 67
 	if r.Record.IOElement.Properties2B[TIO_BatteryVoltage] <= 4200 {
-		info.BatteryLevel = int32(r.Record.IOElement.Properties2B[TIO_BatteryVoltage] / 42)
+		info.DeviceBatteryLevel = int32(r.Record.IOElement.Properties2B[TIO_BatteryVoltage] / 42)
 	} else {
-		info.BatteryLevel = int32(r.Record.IOElement.Properties2B[TIO_BatteryVoltage] / 90)
+		info.DeviceBatteryLevel = int32(r.Record.IOElement.Properties2B[TIO_BatteryVoltage] / 90)
 	}
 	rawdata, _ := json.Marshal(r)
 	info.RawData = &types.DeviceStatus_TeltonikaPacket{

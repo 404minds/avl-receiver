@@ -1121,6 +1121,32 @@ func TestGV200ExternalVoltage(t *testing.T) {
 	assert.InDelta(t, 12.194, parseLine(t, gv200, f20)[0].ControlModuleVoltage, 1e-6)
 	assert.Equal(t, float32(0), parseLine(t, gv200, gvTow)[0].ControlModuleVoltage, "event reports carry no VCC")
 	assert.Equal(t, float32(0), parseLine(t, gt500, f1)[0].ControlModuleVoltage)
+
+	// battery_level is the vehicle battery from that VCC on the lead-acid chart; 0 VCC leaves it unset
+	assert.Equal(t, int32(70), parseLine(t, gv200, gvF16)[0].BatteryLevel, "12.372 V")
+	assert.Equal(t, int32(100), parseLine(t, gv200, f18)[0].BatteryLevel, "14.051 V, charging")
+	assert.Equal(t, int32(56), parseLine(t, gv200, f20)[0].BatteryLevel, "12.194 V")
+	assert.Equal(t, int32(0), parseLine(t, gv200, gv1)[0].BatteryLevel, "empty VCC")
+	assert.Equal(t, int32(0), parseLine(t, gv200, gvTow)[0].BatteryLevel, "no VCC seen on this connection")
+	assert.Equal(t, int32(80), parseLine(t, gt500, f1)[0].BatteryLevel, "GT500 keeps its own battery %")
+
+	recs, _, err := runStream(t, gv200, gvF16+gvTow) // one connection: the event report reuses the last VCC reading
+	require.ErrorIs(t, err, io.EOF)
+	require.Len(t, recs, 2)
+	assert.Equal(t, []int32{70, 70}, []int32{recs[0].BatteryLevel, recs[1].BatteryLevel})
+
+	// after 12.372 V on the same connection: "0" is a cut main supply (0 %, not the stale 70 %);
+	// empty or invalid VCC keeps the last valid reading; nothing here may panic or leave 0–100
+	for _, tc := range []struct {
+		vcc  string
+		want int32
+	}{{"0", 0}, {"24200", 50}, {"", 70}, {"abc", 70}, {"-5", 70}, {"1e40", 70}, {"NaN", 70}, {"Inf", 70}, {"-Inf", 70}, {"65536", 70}, {"0x1p4", 0}} {
+		recs, _, err := runStream(t, gv200, gvF16+setField(gvF16, 4, tc.vcc))
+		require.ErrorIs(t, err, io.EOF)
+		require.Len(t, recs, 2, tc.vcc)
+		assert.Equal(t, tc.want, recs[1].BatteryLevel, "VCC %q after 12.372 V", tc.vcc)
+	}
+	assert.Equal(t, int32(0), parseLine(t, gv200, f21)[0].BatteryLevel, "GTERI VCC 0")
 }
 
 func TestGTIDADriverID(t *testing.T) {

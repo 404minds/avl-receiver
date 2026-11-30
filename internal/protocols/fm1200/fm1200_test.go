@@ -3,6 +3,7 @@ package fm1200
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -46,18 +47,18 @@ func TestDataPacketParsing(t *testing.T) {
 
 	var writeBuffer bytes.Buffer
 	writer := io.Writer(&writeBuffer)
-	asyncStore := make(chan types.DeviceStatus, 200)
+	asyncStore := make(chan *types.DeviceStatus, 200)
 
 	teltonika := FM1200Protocol{Imei: "something"}
 
-	err := teltonika.ConsumeStream(reader, writer, asyncStore)
+	err := teltonika.ConsumeStream(reader, writer, chanStore{asyncStore})
 	assert.ErrorIs(t, err, io.EOF)
 
 	assert.Equal(t, []byte{0x00, 0x00, 0x00, 0x03}, writeBuffer.Bytes(), "Incorrect ack from consume data")
 
 	assert.Len(t, asyncStore, 3, "Incorrect number of records sent to store")
 
-	var entry types.DeviceStatus = <-asyncStore
+	entry := <-asyncStore
 	var firstRecord Record
 	_ = json.Unmarshal(entry.GetTeltonikaPacket().GetRawData(), &firstRecord)
 
@@ -391,4 +392,61 @@ func TestConvertDecimalToHexAndReverse(t *testing.T) {
 			}
 		})
 	}
+}
+
+// chanStore is the smallest store.Store: records land on ch.
+type chanStore struct{ ch chan *types.DeviceStatus }
+
+func (s chanStore) Process(context.Context)                     {}
+func (s chanStore) Response(context.Context)                    {}
+func (s chanStore) GetProcessChan() chan *types.DeviceStatus    { return s.ch }
+func (s chanStore) GetResponseChan() chan *types.DeviceResponse { return nil }
+func (s chanStore) GetCloseChan() chan bool                     { return nil }
+func (s chanStore) GetCloseResponseChan() chan bool             { return nil }
+
+// BatteryLevel is the vehicle battery (IO 66 on the lead-acid chart); DeviceBatteryLevel is the
+// tracker's own cell (IO 67, ÷42/÷90). Neither stands in for the other.
+func TestBatteryVoltageSignals(t *testing.T) {
+	status := func(io2b map[IOProperty]uint16) *types.DeviceStatus {
+		r := Record{IMEI: "x", Record: AvlRecord{IOElement: IOElement{Properties2B: io2b}}}
+		return r.ToProtobufDeviceStatus()
+	}
+
+	// production FMB frame (cheetah, 2026-11-30; GPS zeroed): IO 66 = 14357 mV (engine running), IO 67 = 4140 mV
+	data, _ := hex.DecodeString("01000001A22B4F50A0000000000000000000000E00D4130008000F07EF01F00150051505C8004501FA0105B5000AB6000642381543102C44000003F10000B862C70000000210004EC7500001")
+	packet, err, _ := (&FM1200Protocol{}).parseDataToRecord(bufio.NewReader(bytes.NewReader(data)), uint8(Codec8))
+	if assert.NoError(t, err) && assert.Len(t, packet.Data, 1) {
+		s := (&Record{IMEI: "x", Record: packet.Data[0]}).ToProtobufDeviceStatus()
+		assert.Equal(t, int32(100), s.BatteryLevel, "vehicle battery from IO 66, charging")
+		assert.Equal(t, int32(98), s.DeviceBatteryLevel, "tracker battery from IO 67 (4140/42)")
+		assert.Zero(t, s.ControlModuleVoltage, "Teltonika leaves field 27 unset")
+	}
+
+	parked := status(map[IOProperty]uint16{TIO_ExternalVoltage: 12567, TIO_BatteryVoltage: 3944}) // both present
+	assert.Equal(t, int32(85), parked.BatteryLevel)
+	assert.Equal(t, int32(93), parked.DeviceBatteryLevel)
+
+	weak := status(map[IOProperty]uint16{TIO_ExternalVoltage: 11416, TIO_BatteryVoltage: 4100})
+	assert.Equal(t, int32(3), weak.BatteryLevel, "weak vehicle battery shows low even with a full tracker cell")
+	assert.Equal(t, int32(97), weak.DeviceBatteryLevel)
+
+	truck := status(map[IOProperty]uint16{TIO_ExternalVoltage: 24200, TIO_BatteryVoltage: 8337}) // 24 V vehicle, 2-cell tracker
+	assert.Equal(t, int32(50), truck.BatteryLevel)
+	assert.Equal(t, int32(92), truck.DeviceBatteryLevel)
+
+	no66 := status(map[IOProperty]uint16{TIO_BatteryVoltage: 4099})
+	assert.Zero(t, no66.BatteryLevel, "IO 66 missing must not fall back to IO 67")
+	assert.Equal(t, int32(97), no66.DeviceBatteryLevel)
+
+	no67 := status(map[IOProperty]uint16{TIO_ExternalVoltage: 12100, TIO_BatteryVoltage: 0}) // FMC130/FMB130 report 67 = 0
+	assert.Equal(t, int32(50), no67.BatteryLevel)
+	assert.Zero(t, no67.DeviceBatteryLevel, "IO 66 must not leak into the tracker battery")
+
+	maxed := status(map[IOProperty]uint16{TIO_ExternalVoltage: 65535, TIO_BatteryVoltage: 65535}) // largest uint16 the wire can carry
+	assert.Equal(t, int32(100), maxed.BatteryLevel)
+	assert.Equal(t, int32(728), maxed.DeviceBatteryLevel, "IO 67 keeps today's formula unclamped (65535/90)")
+
+	none := status(nil)
+	assert.Zero(t, none.BatteryLevel)
+	assert.Zero(t, none.DeviceBatteryLevel)
 }
