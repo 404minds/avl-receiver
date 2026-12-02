@@ -450,3 +450,27 @@ func TestBatteryVoltageSignals(t *testing.T) {
 	assert.Zero(t, none.BatteryLevel)
 	assert.Zero(t, none.DeviceBatteryLevel)
 }
+
+// FMB003 on a smart-alternator car (IMEI 353691849325856, 2026-12-01): ignition source is
+// power voltage, IO 66 sits ~12.7 V while driving, so IO 239 reads 0 with the engine running.
+func TestIgnitionFromEngineRPM(t *testing.T) {
+	status := func(io1b map[IOProperty]uint8, io2b map[IOProperty]uint16) *types.DeviceStatus {
+		r := Record{IMEI: "x", Record: AvlRecord{IOElement: IOElement{Properties1B: io1b, Properties2B: io2b}}}
+		return r.ToProtobufDeviceStatus()
+	}
+
+	driving := status(map[IOProperty]uint8{TIO_Ignition: 0, TIO_Vehicle_Speed_OBD: 24}, map[IOProperty]uint16{TIO_RPM: 1380, TIO_ExternalVoltage: 12739})
+	assert.True(t, *driving.VehicleStatus.Ignition, "engine RPM means ignition ON even when IO 239 is 0")
+
+	falseTow := status(map[IOProperty]uint8{TIO_Ignition: 0, TIO_Towing: 1}, map[IOProperty]uint16{TIO_RPM: 960})
+	assert.False(t, falseTow.VehicleStatus.Towing, "not towing while the engine runs")
+
+	parked := status(map[IOProperty]uint8{TIO_Ignition: 0}, map[IOProperty]uint16{TIO_ExternalVoltage: 12539})
+	assert.False(t, *parked.VehicleStatus.Ignition, "no RPM, IO 239 = 0 -> OFF")
+
+	towed := status(map[IOProperty]uint8{TIO_Ignition: 0, TIO_Towing: 1}, nil)
+	assert.True(t, towed.VehicleStatus.Towing, "real tow (engine off) still reported")
+
+	ioOnly := status(map[IOProperty]uint8{TIO_Ignition: 1}, nil)
+	assert.True(t, *ioOnly.VehicleStatus.Ignition, "IO 239 alone still turns ignition ON")
+}

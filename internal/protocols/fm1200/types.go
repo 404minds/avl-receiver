@@ -211,12 +211,22 @@ func (r *Record) ToProtobufDeviceStatus() *types.DeviceStatus {
 	} else {
 		info.IdentificationId = ""
 	}
+	if r.Record.IOElement.Properties2B[TIO_RPM] > 0 {
+		info.Rpm = int32(r.Record.IOElement.Properties2B[TIO_RPM])
+	} else if r.Record.IOElement.Properties2B[TIO_RPM_CAN] > 0 {
+		info.Rpm = int32(r.Record.IOElement.Properties2B[TIO_RPM_CAN])
+	}
+
 	// vehicle status
 	info.VehicleStatus = &types.VehicleStatus{}
-	var ignition = r.Record.IOElement.Properties1B[TIO_DigitalInput1] > 0 || r.Record.IOElement.Properties1B[TIO_Ignition] > 0
+	// IO 239 follows the tracker's configured ignition source. Voltage-sourced units
+	// (FMB003 default, ~13.2 V) read OFF for most of a drive on smart-alternator cars
+	// that run at ~12.7 V, so a turning engine (RPM > 0) also counts as ignition ON.
+	var ignition = r.Record.IOElement.Properties1B[TIO_DigitalInput1] > 0 || r.Record.IOElement.Properties1B[TIO_Ignition] > 0 || info.Rpm > 0
 	info.VehicleStatus.Ignition = &ignition
 	info.VehicleStatus.AutoGeofence = r.Record.IOElement.Properties1B[TIO_AutoGeofence] > 0
-	info.VehicleStatus.Towing = r.Record.IOElement.Properties1B[TIO_Towing] > 0
+	// the tracker raises towing on movement with its own ignition OFF; not towing if the engine runs
+	info.VehicleStatus.Towing = r.Record.IOElement.Properties1B[TIO_Towing] > 0 && !ignition
 	info.VehicleStatus.UnplugBattery = r.Record.IOElement.Properties1B[TIO_Unplug] > 0
 	info.VehicleStatus.OverSpeeding = r.Record.IOElement.Properties1B[TIO_Overspeeding] > 0
 	info.VehicleStatus.CrashDetection = int32(r.Record.IOElement.Properties1B[TIO_CrashDetection]) > 0
@@ -227,12 +237,6 @@ func (r *Record) ToProtobufDeviceStatus() *types.DeviceStatus {
 	info.VehicleStatus.HarshAcceleration = greenDrivingStatus == 1
 	info.VehicleStatus.HarshBraking = greenDrivingStatus == 2
 	info.VehicleStatus.HarshCornering = greenDrivingStatus == 3
-
-	if r.Record.IOElement.Properties2B[TIO_RPM] > 0 {
-		info.Rpm = int32(r.Record.IOElement.Properties2B[TIO_RPM])
-	} else if r.Record.IOElement.Properties2B[TIO_RPM_CAN] > 0 {
-		info.Rpm = int32(r.Record.IOElement.Properties2B[TIO_RPM_CAN])
-	}
 
 	if string(r.Record.IOElement.PropertiesNXB[TIO_VIN]) != "" {
 		info.Vin = string(r.Record.IOElement.PropertiesNXB[TIO_VIN])
