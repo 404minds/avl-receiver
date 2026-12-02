@@ -459,6 +459,18 @@ func TestIgnitionFromEngineRPM(t *testing.T) {
 		return r.ToProtobufDeviceStatus()
 	}
 
+	// raw frame captured from the device on 2026-12-02 03:25:35 UTC while driving: IO 239 = 0, IO 36 = 1418 rpm, IO 37 = 11 km/h, IO 66 = 12657 mV
+	data, _ := hex.DecodeString("01000001A234C94398002B7E868A0B7B577C000500DC09000800160DEF00F0011505C80045011E001F29203E21002356250B260F302807B50011B6000942317118000743102644000024058A02F100009E2C10000000000001")
+	packet, err, _ := (&FM1200Protocol{}).parseDataToRecord(bufio.NewReader(bytes.NewReader(data)), uint8(Codec8))
+	if assert.NoError(t, err) && assert.Len(t, packet.Data, 1) {
+		io := packet.Data[0].IOElement
+		assert.Equal(t, uint8(0), io.Properties1B[TIO_Ignition], "device reports IO 239 = 0")
+		assert.Equal(t, uint16(1418), io.Properties2B[TIO_RPM])
+		s := (&Record{IMEI: "353691849325856", Record: packet.Data[0]}).ToProtobufDeviceStatus()
+		assert.True(t, *s.VehicleStatus.Ignition, "engine at 1418 rpm -> ignition ON")
+		assert.Equal(t, int32(1418), s.Rpm)
+	}
+
 	driving := status(map[IOProperty]uint8{TIO_Ignition: 0, TIO_Vehicle_Speed_OBD: 24}, map[IOProperty]uint16{TIO_RPM: 1380, TIO_ExternalVoltage: 12739})
 	assert.True(t, *driving.VehicleStatus.Ignition, "engine RPM means ignition ON even when IO 239 is 0")
 
@@ -470,6 +482,9 @@ func TestIgnitionFromEngineRPM(t *testing.T) {
 
 	towed := status(map[IOProperty]uint8{TIO_Ignition: 0, TIO_Towing: 1}, nil)
 	assert.True(t, towed.VehicleStatus.Towing, "real tow (engine off) still reported")
+
+	canRPM := status(map[IOProperty]uint8{TIO_Ignition: 0}, map[IOProperty]uint16{TIO_RPM_CAN: 900}) // IO 85 = Engine RPM (CAN), FMB140 AVL table
+	assert.True(t, *canRPM.VehicleStatus.Ignition, "CAN RPM also counts")
 
 	ioOnly := status(map[IOProperty]uint8{TIO_Ignition: 1}, nil)
 	assert.True(t, *ioOnly.VehicleStatus.Ignition, "IO 239 alone still turns ignition ON")
