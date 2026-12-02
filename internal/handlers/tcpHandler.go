@@ -219,7 +219,9 @@ func (t *TcpHandler) VerifyDevice(deviceID string, detectedProtocol types.Device
 		return devices.GetDeviceTypesForProtocol(detectedProtocol)[0], nil
 	} else {
 		req := store.VerifyDeviceRequest{Imei: deviceID}
-		reply, err := t.remoteStoreClient.VerifyDevice(context.Background(), &req)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		reply, err := t.remoteStoreClient.VerifyDevice(ctx, &req)
 		if err != nil {
 			logger.Error("Failed to verify device", zap.String("deviceID", deviceID), zap.String("detectedProtocol", detectedProtocol.String()), zap.Error(err))
 			return 0, err
@@ -320,6 +322,8 @@ func (t *TcpHandler) attemptDeviceLogin(reader *bufio.Reader) (protocol devices.
 // Getter for connection info by IMEI
 
 func (t *TcpHandler) GetConnInfoByIMEI(imei string) (DeviceConnectionInfo, bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
 	info, exists := t.imeiToConnMap[imei]
 	return info, exists
 }

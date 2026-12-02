@@ -76,6 +76,10 @@ type fakeStore struct {
 func newFakeStore() *fakeStore {
 	return &fakeStore{ch: make(chan *types.DeviceStatus, 256), resp: make(chan *types.DeviceResponse, 16)}
 }
+func (s *fakeStore) Save(_ context.Context, d *types.DeviceStatus) error {
+	s.ch <- d
+	return nil
+}
 func (s *fakeStore) Process(context.Context)                     {}
 func (s *fakeStore) Response(context.Context)                    {}
 func (s *fakeStore) GetProcessChan() chan *types.DeviceStatus    { return s.ch }

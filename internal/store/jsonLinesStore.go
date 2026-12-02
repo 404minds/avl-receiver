@@ -55,13 +55,21 @@ func (s *JsonLinesStore) Process(ctx context.Context) {
 	}
 }
 
-func (s *JsonLinesStore) write(data *types.DeviceStatus) {
+func (s *JsonLinesStore) Save(_ context.Context, data *types.DeviceStatus) error {
 	b, err := json.Marshal(data)
-	if err != nil {
+	if err == nil {
+		_, err = fmt.Fprintln(s.File, string(b))
+	}
+	if err == nil {
+		err = s.File.Sync()
+	}
+	return err
+}
+
+func (s *JsonLinesStore) write(data *types.DeviceStatus) {
+	if err := s.Save(context.Background(), data); err != nil {
 		logger.Error("failed to write record to file", zap.String("deviceId", s.DeviceID), zap.Error(err))
 	}
-	fmt.Fprintln(s.File, string(b))
-	s.File.Sync()
 }
 
 func (s *JsonLinesStore) Response(ctx context.Context) {

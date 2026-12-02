@@ -35,6 +35,10 @@ type memStore struct {
 	resps chan *types.DeviceResponse
 }
 
+func (s *memStore) Save(_ context.Context, d *types.DeviceStatus) error {
+	s.recs <- d
+	return nil
+}
 func (s *memStore) Process(context.Context)                     {}
 func (s *memStore) Response(context.Context)                    {}
 func (s *memStore) GetProcessChan() chan *types.DeviceStatus    { return s.recs }

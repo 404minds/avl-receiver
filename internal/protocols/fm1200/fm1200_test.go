@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"testing"
 
@@ -397,6 +398,10 @@ func TestConvertDecimalToHexAndReverse(t *testing.T) {
 // chanStore is the smallest store.Store: records land on ch.
 type chanStore struct{ ch chan *types.DeviceStatus }
 
+func (s chanStore) Save(_ context.Context, d *types.DeviceStatus) error {
+	s.ch <- d
+	return nil
+}
 func (s chanStore) Process(context.Context)                     {}
 func (s chanStore) Response(context.Context)                    {}
 func (s chanStore) GetProcessChan() chan *types.DeviceStatus    { return s.ch }
@@ -488,4 +493,72 @@ func TestIgnitionFromEngineRPM(t *testing.T) {
 
 	ioOnly := status(map[IOProperty]uint8{TIO_Ignition: 1}, nil)
 	assert.True(t, *ioOnly.VehicleStatus.Ignition, "IO 239 alone still turns ignition ON")
+}
+
+var errStoreDown = errors.New("store down")
+
+// flakyStore stores the first ok records, then fails.
+type flakyStore struct {
+	chanStore
+	ok, calls *int
+}
+
+func (s flakyStore) Save(context.Context, *types.DeviceStatus) error {
+	if *s.calls++; *s.calls > *s.ok {
+		return errStoreDown
+	}
+	return nil
+}
+
+const threeRecordPacket = "00000000000000A608030000013FEB40E0B2000F0EC760209A6B000062000006000000170A010002000300B300B4004501F00150041503C80008B50012B6000A423024180000CD0386CE0001431057440000044600000112C700000000F10000601A4800000000014E00000000000000000000013F14A1D1CE000F0EB790209A778000AB010C0500000000000000000000013F1498A63A000F0EB790209A77800095010C0400000000000000000300003390"
+
+// A packet is acknowledged only when all its records are stored; otherwise the device keeps and resends it.
+func TestDataPacket_AcknowledgedOnlyWhenAllStored(t *testing.T) {
+	AckAfterStore = true
+	t.Cleanup(func() { AckAfterStore = false })
+	buf, _ := hex.DecodeString(threeRecordPacket)
+	for _, ok := range []int{0, 2, 3} {
+		calls := 0
+		var ack bytes.Buffer
+		err := (&FM1200Protocol{Imei: "x"}).ConsumeStream(bufio.NewReader(bytes.NewReader(buf)), &ack, flakyStore{ok: &ok, calls: &calls})
+		if ok < 3 {
+			assert.ErrorIs(t, err, errStoreDown, "%d of 3 stored", ok)
+			assert.Empty(t, ack.Bytes(), "%d of 3 stored: no ACK", ok)
+			assert.Equal(t, ok+1, calls, "stops at the first failure")
+		} else {
+			assert.ErrorIs(t, err, io.EOF)
+			assert.Equal(t, []byte{0, 0, 0, 3}, ack.Bytes())
+		}
+	}
+}
+
+// Without -ackAfterStore (cheetah, bobcat, vialoopfleet) a packet is queued and acknowledged at once, as before:
+// Save is never called, so a slow consumer cannot hold the ACK back.
+func TestDataPacket_DefaultQueuesAndAcknowledges(t *testing.T) {
+	buf, _ := hex.DecodeString(threeRecordPacket)
+	ok, calls := 0, 0
+	st := flakyStore{chanStore: chanStore{make(chan *types.DeviceStatus, 3)}, ok: &ok, calls: &calls}
+	var ack bytes.Buffer
+	err := (&FM1200Protocol{Imei: "x"}).ConsumeStream(bufio.NewReader(bytes.NewReader(buf)), &ack, st)
+	assert.ErrorIs(t, err, io.EOF)
+	assert.Equal(t, []byte{0, 0, 0, 3}, ack.Bytes())
+	assert.Len(t, st.ch, 3, "all three records queued")
+	assert.Zero(t, calls, "Save not called")
+}
+
+// A corrupt header claiming a huge packet is rejected before allocating it.
+func TestDataPacket_OversizedLengthRejected(t *testing.T) {
+	buf, _ := hex.DecodeString("000000007FFFFFFF08")
+	var ack bytes.Buffer
+	err := (&FM1200Protocol{Imei: "x"}).ConsumeStream(bufio.NewReader(bytes.NewReader(buf)), &ack, chanStore{make(chan *types.DeviceStatus, 1)})
+	assert.ErrorContains(t, err, "data length 2147483647")
+	assert.Empty(t, ack.Bytes())
+}
+
+// A command response claiming more data than its packet holds is rejected before allocating it.
+func TestDeviceResponse_OversizedResponseRejected(t *testing.T) {
+	// codec 12, quantity 1, type 6, response size 0xFFFFFFFF
+	data, _ := hex.DecodeString("0106FFFFFFFF")
+	_, err := (&FM1200Protocol{}).ParseDeviceResponse(bufio.NewReader(bytes.NewReader(data)), 8)
+	assert.ErrorContains(t, err, "response size 4294967295")
 }
