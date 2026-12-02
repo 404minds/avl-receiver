@@ -3,6 +3,7 @@ package fm1200
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -23,6 +24,19 @@ import (
 )
 
 var logger = configuredLogger.Logger
+
+// maxPacketLen caps the data length a packet header may claim; FMB packets are a few KB at most, and a corrupt or
+// hostile header must not allocate gigabytes.
+const maxPacketLen = 64 << 10
+
+// packetSaveTimeout bounds storing one packet's records before its ACK.
+const packetSaveTimeout = 20 * time.Second
+
+// AckAfterStore (flag -ackAfterStore) acknowledges a data packet only once its records are stored. Off, records are
+// queued and acknowledged at once, as always. Turn it on only where the consumer stores a record in well under
+// packetSaveTimeout/records-per-packet: findnsecure's took 0.15-3 s a record (cheetah, 2026-12-02), so a 15-record
+// packet would miss the deadline and be resent forever.
+var AckAfterStore bool
 
 type FM1200Protocol struct {
 	Imei       string
@@ -174,6 +188,9 @@ func (t *FM1200Protocol) consumeMessage(reader *bufio.Reader, dataStore store.St
 
 	logger.Sugar().Info("consumeMessage Data length: ", dataLen)
 
+	if dataLen > maxPacketLen {
+		return errors.Wrapf(errs.ErrFM1200BadDataPacket, "data length %d", dataLen), false
+	}
 	dataBytes := make([]byte, dataLen)
 	_, err = io.ReadFull(reader, dataBytes)
 	if err == io.EOF {
@@ -249,18 +266,35 @@ func (t *FM1200Protocol) consumeMessage(reader *bufio.Reader, dataStore store.St
 		return parsedPacket.Data[i].Timestamp < parsedPacket.Data[j].Timestamp
 	})
 
-	// Store records
-	for i := 0; i <= len(parsedPacket.Data)-1; i++ {
+	if !AckAfterStore {
+		// Store records
+		for i := 0; i <= len(parsedPacket.Data)-1; i++ {
 
-		record := parsedPacket.Data[i]
-		r := Record{
-			Record: record,
-			IMEI:   t.Imei,
+			record := parsedPacket.Data[i]
+			r := Record{
+				Record: record,
+				IMEI:   t.Imei,
+			}
+			asyncStore := dataStore.GetProcessChan()
+			protoRecord := r.ToProtobufDeviceStatus()
+			asyncStore <- protoRecord
+			time.Sleep(100 * time.Millisecond)
 		}
-		asyncStore := dataStore.GetProcessChan()
-		protoRecord := r.ToProtobufDeviceStatus()
-		asyncStore <- protoRecord
-		time.Sleep(100 * time.Millisecond)
+	} else {
+		// Store records before the ACK: the device deletes what we acknowledge, so a record the store did not take
+		// must stay unacknowledged — the device keeps it and resends the packet on its next connection. The packet
+		// deadline bounds one attempt; records it stored are skipped when the device resends the packet.
+		ctx, cancel := context.WithTimeout(context.Background(), packetSaveTimeout)
+		defer cancel()
+		for _, record := range parsedPacket.Data {
+			r := Record{
+				Record: record,
+				IMEI:   t.Imei,
+			}
+			if err := dataStore.Save(ctx, r.ToProtobufDeviceStatus()); err != nil {
+				return errors.Wrap(err, "record not stored, packet not acknowledged"), false
+			}
+		}
 	}
 	logger.Sugar().Infof("stored %d records", len(parsedPacket.Data))
 
@@ -757,6 +791,9 @@ func (t *FM1200Protocol) ParseDeviceResponse(dataReader *bufio.Reader, dataLen u
 
 	//todo: try to parse response data based on response quantity
 	// Read the actual Response Data (based on Response Size)
+	if uint64(response.ResponseSize) > uint64(dataLen) { // the size is inside the packet: never more than the packet
+		return nil, errors.Wrapf(errs.ErrFM1200BadDataPacket, "response size %d", response.ResponseSize)
+	}
 	response.ResponseData = make([]byte, response.ResponseSize)
 	_, err = io.ReadFull(dataReader, response.ResponseData)
 	if err != nil {

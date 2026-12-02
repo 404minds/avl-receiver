@@ -19,6 +19,7 @@ import (
 
 	"github.com/404minds/avl-receiver/internal/handlers"
 	configuredLogger "github.com/404minds/avl-receiver/internal/logger"
+	"github.com/404minds/avl-receiver/internal/protocols/fm1200"
 	"github.com/404minds/avl-receiver/internal/store"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
@@ -60,6 +61,8 @@ func main() {
 		"/AVLService",
 		"gRPC service name prefix for VerifyDevice and InsertAVL methods",
 	)
+	flag.BoolVar(&fm1200.AckAfterStore, "ackAfterStore", false,
+		"acknowledge Teltonika packets only once their records are stored (needs a consumer that answers in milliseconds)")
 
 	flag.Parse()
 
