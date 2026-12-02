@@ -451,7 +451,7 @@ func TestBatteryVoltageSignals(t *testing.T) {
 	assert.Zero(t, none.DeviceBatteryLevel)
 }
 
-// FMB003 on a smart-alternator car (IMEI 353691849325856, 2026-12-01): ignition source is
+// FMB001 on a smart-alternator car (IMEI 353691849325856, 2026-12-01/02): ignition source is
 // power voltage, IO 66 sits ~12.7 V while driving, so IO 239 reads 0 with the engine running.
 func TestIgnitionFromEngineRPM(t *testing.T) {
 	status := func(io1b map[IOProperty]uint8, io2b map[IOProperty]uint16) *types.DeviceStatus {

@@ -220,7 +220,7 @@ func (r *Record) ToProtobufDeviceStatus() *types.DeviceStatus {
 	// vehicle status
 	info.VehicleStatus = &types.VehicleStatus{}
 	// IO 239 follows the tracker's configured ignition source. Voltage-sourced units
-	// (FMB003 default, ~13.2 V) read OFF for most of a drive on smart-alternator cars
+	// (FMB001/FMB003 default: param 101=4, 105=13200 mV) read OFF for most of a drive on smart-alternator cars
 	// that run at ~12.7 V, so a turning engine (RPM > 0) also counts as ignition ON.
 	var ignition = r.Record.IOElement.Properties1B[TIO_DigitalInput1] > 0 || r.Record.IOElement.Properties1B[TIO_Ignition] > 0 || info.Rpm > 0
 	info.VehicleStatus.Ignition = &ignition
