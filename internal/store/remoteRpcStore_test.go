@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,4 +209,35 @@ func TestRemoteRpcStore_SaveCallOptions(t *testing.T) {
 	assert.NoError(t, s.Save(context.Background(), record("opts-imei", 1)))
 	assert.InDelta(t, saveTimeout, conn.deadlines[0], float64(time.Second))
 	assert.Equal(t, []bool{true}, conn.waitForReady)
+}
+
+// slowConn stores after a pause, like a consumer waiting on a slow lookup.
+type slowConn struct{ calls atomic.Int32 }
+
+func (c *slowConn) Invoke(context.Context, string, any, any, ...grpc.CallOption) error {
+	c.calls.Add(1)
+	time.Sleep(200 * time.Millisecond)
+	return nil
+}
+
+func (c *slowConn) NewStream(context.Context, *grpc.StreamDesc, string, ...grpc.CallOption) (grpc.ClientStream, error) {
+	panic("unused")
+}
+
+// A device that gave up on a slow ACK resends from a new connection while the old one is still storing the packet:
+// the record goes to the consumer once, and the second connection skips it.
+func TestRemoteRpcStore_ResendWhileStoringSentOnce(t *testing.T) {
+	freshValve(t)
+	conn := &slowConn{}
+	s := &RemoteRpcStore{RemoteStoreClient: *NewCustomAvlDataStoreClient(conn, "/s")}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			assert.NoError(t, s.Save(context.Background(), record("slow-imei", 1)))
+		}()
+	}
+	wg.Wait()
+	assert.EqualValues(t, 1, conn.calls.Load())
 }

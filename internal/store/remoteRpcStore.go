@@ -39,6 +39,8 @@ var (
 	failing   sync.Map // recordKey → *failure
 	stored    sync.Map // recordKey → unix nanos it was stored
 	lastSweep atomic.Int64
+	// ponytail: one mutex per IMEI that ever sent, for the life of the process (bounded by the fleet)
+	deviceLocks sync.Map // imei → *sync.Mutex
 )
 
 type failure struct {
@@ -117,6 +119,13 @@ func (s *RemoteRpcStore) Process(ctx context.Context) {
 // left unacknowledged, the device would resend it forever and send nothing newer.
 func (s *RemoteRpcStore) Save(ctx context.Context, deviceStatus *types.DeviceStatus) error {
 	logger.Sugar().Infoln(deviceStatus.String())
+	// One save per device at a time. A device whose ACK timeout is shorter than our packet deadline resends from a
+	// new connection while the old one is still storing the packet; without this both send the same record, and on a
+	// slow consumer the copies queue behind each other until none answers in time and the packet is never ACKed
+	// (real-data replay, geocoding down). Waiting here, the second finds the record stored and skips it.
+	m, _ := deviceLocks.LoadOrStore(deviceStatus.Imei, &sync.Mutex{})
+	m.(*sync.Mutex).Lock()
+	defer m.(*sync.Mutex).Unlock()
 	key := recordKey(deviceStatus)
 	if _, ok := stored.Load(key); ok {
 		return nil // stored by an earlier send of its packet
@@ -174,6 +183,8 @@ func (s *RemoteRpcStore) saveWithRetry(ctx context.Context, deviceStatus *types.
 
 // save is the async path of protocols that acknowledge before storing, unchanged: no deadline and no retry, which
 // against a slow consumer (findnsecure's) would resend records it is still processing and duplicate their events.
+// Keep it without a deadline: vialoop's consumer skips a call whose deadline ran out while it queued, as one the
+// device will resend — true for Save, but these records are already acknowledged and would be lost.
 func (s *RemoteRpcStore) save(deviceStatus *types.DeviceStatus) {
 	logger.Sugar().Infoln(deviceStatus.String())
 	_, err := s.RemoteStoreClient.SaveDeviceStatus(context.Background(), deviceStatus)
